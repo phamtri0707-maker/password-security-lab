@@ -117,6 +117,7 @@ class LoginTests(unittest.TestCase):
         # Chỉ xóa tài khoản trong database tạm để tạo lại cùng đầu vào.
         connection = sqlite3.connect(self.db_path)
         try:
+            connection.execute("DELETE FROM security_events")
             connection.execute("DELETE FROM users")
             connection.commit()
         finally:
@@ -143,7 +144,9 @@ class LoginTests(unittest.TestCase):
         self.assertIn("demo", home_response.get_data(as_text=True))
         with self.client.session_transaction() as state:
             self.assertEqual(state["username"], "demo")
-            self.assertEqual(set(state), {"csrf_token", "user_id", "username"})
+            self.assertEqual(state["auth_version"], 1)
+            self.assertEqual(set(state),
+                             {"csrf_token", "user_id", "username", "auth_version"})
 
     def test_get_shows_login_form(self):
         response = self.client.get("/")
@@ -346,8 +349,11 @@ class LoginTests(unittest.TestCase):
             columns = connection.execute("PRAGMA table_info(users)").fetchall()
         finally:
             connection.close()
-        self.assertEqual([column[1] for column in columns],
-                         ["id", "username", "password_hash"])
+        # V2 bổ sung metadata tài khoản; vẫn không có cột password/pepper.
+        self.assertEqual([column[1] for column in columns], [
+            "id", "username", "password_hash", "created_at", "last_login_at",
+            "status", "auth_version",
+        ])
 
     def test_login_with_registered_account(self):
         # Username được bỏ khoảng trắng hai đầu; password vẫn giữ nguyên.

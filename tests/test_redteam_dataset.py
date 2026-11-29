@@ -1,7 +1,9 @@
 """Offline checks for the synthetic Group 7 dataset and its lab hashes."""
 
+import base64
 import csv
 import hashlib
+import hmac
 import os
 import shutil
 import subprocess
@@ -21,17 +23,28 @@ from scripts import generate_dataset, generate_hashes
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT_DIR / "data"
 DATASET_FILES = ("wordlist.txt", "targets.txt", "targets_metadata.csv")
-ALGORITHMS = ("md5", "bcrypt", "argon2id")
+ALGORITHMS = ("md5", "bcrypt", "argon2id", "pbkdf2", "scrypt")
+# SHA-256 của dữ liệu gốc sau khi chuẩn hóa CRLF thành LF.
+DATASET_SHA256 = {
+    "wordlist.txt": "aa427254373903217e289ad288d37031b5f57f5ba26fcc32d52d41e3760601ae",
+    "targets.txt": "a11147f1ac3840ac1f6fa751983a21f97c41d9478e893687fcb4bdc2da48d134",
+    "targets_metadata.csv": "5eb5854c905f9f5f71855021392328989daa9cc1b1d9698f353aa3b8b4b4d919",
+}
+
+
+def normalized_content(path):
+    """Chấp nhận LF hoặc CRLF khi checkout, nhưng không chấp nhận BOM hay CR lẻ."""
+    content = path.read_bytes()
+    if content.startswith(b"\xef\xbb\xbf"):
+        raise AssertionError(f"Unexpected UTF-8 BOM: {path}")
+    content = content.replace(b"\r\n", b"\n")
+    if b"\r" in content or not content.endswith(b"\n"):
+        raise AssertionError(f"Expected complete LF or CRLF lines: {path}")
+    return content
 
 
 def read_lf_lines(path):
-    """Read artifacts without silently accepting a BOM or CRLF conversion."""
-    content = path.read_bytes()
-    if content.startswith(b"\xef\xbb\xbf") or b"\r" in content:
-        raise AssertionError(f"Expected UTF-8 without BOM and LF endings: {path}")
-    if not content.endswith(b"\n"):
-        raise AssertionError(f"Expected a final LF: {path}")
-    return content.decode("utf-8").splitlines()
+    return normalized_content(path).decode("utf-8").splitlines()
 
 
 class DatasetTests(unittest.TestCase):
@@ -48,6 +61,10 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(generate_dataset.GROUP_SIZES,
                          {"easy": 400, "medium": 350, "harder": 250})
         self.assertEqual(sum(generate_dataset.GROUP_SIZES.values()), len(wordlist))
+
+        for name, expected_digest in DATASET_SHA256.items():
+            digest = hashlib.sha256(normalized_content(DATA_DIR / name)).hexdigest()
+            self.assertEqual(digest, expected_digest, name)
 
         self.assertEqual(read_lf_lines(DATA_DIR / "wordlist.txt"), wordlist)
         self.assertEqual(read_lf_lines(DATA_DIR / "targets.txt"), targets)
@@ -91,7 +108,8 @@ class DatasetTests(unittest.TestCase):
             for name, content in first.items():
                 with self.subTest(file=name):
                     self.assertEqual((destination / name).read_bytes(), content)
-                    self.assertEqual((DATA_DIR / name).read_bytes(), content)
+                    self.assertEqual(normalized_content(DATA_DIR / name), content)
+                    self.assertNotIn(b"\r", content)  # Writer luôn tạo LF.
                     read_lf_lines(destination / name)
 
 
@@ -156,7 +174,7 @@ class HashArtifactTests(unittest.TestCase):
                         self.assertFalse(bcrypt.checkpw(
                             (password + "!").encode("utf-8"), encoded.encode("ascii")
                         ))
-                    else:
+                    elif algorithm == "argon2id":
                         self.assertTrue(encoded.startswith("$argon2id$v=19$"))
                         parameters = extract_parameters(encoded)
                         self.assertEqual(parameters.type, Type.ID)
@@ -168,11 +186,45 @@ class HashArtifactTests(unittest.TestCase):
                         self.assertTrue(hasher.verify(encoded, password))
                         with self.assertRaises(VerifyMismatchError):
                             hasher.verify(encoded, password + "!")
+                    elif algorithm == "pbkdf2":
+                        parts = encoded.split(":")
+                        self.assertEqual(len(parts), 4)
+                        self.assertEqual(parts[:2], ["sha256", "600000"])
+                        salt = base64.b64decode(parts[2], validate=True)
+                        expected = base64.b64decode(parts[3], validate=True)
+                        self.assertEqual(len(salt), 16)
+                        self.assertEqual(len(expected), 32)
+                        actual = hashlib.pbkdf2_hmac("sha256", password_bytes, salt, 600000)
+                        wrong = hashlib.pbkdf2_hmac(
+                            "sha256", (password + "!").encode("utf-8"), salt, 600000
+                        )
+                        self.assertTrue(hmac.compare_digest(actual, expected))
+                        self.assertFalse(hmac.compare_digest(wrong, expected))
+                    elif algorithm == "scrypt":
+                        parts = encoded.split(":")
+                        self.assertEqual(len(parts), 6)
+                        self.assertEqual(parts[:4], ["SCRYPT", "131072", "8", "1"])
+                        salt = base64.b64decode(parts[4], validate=True)
+                        expected = base64.b64decode(parts[5], validate=True)
+                        self.assertEqual(len(salt), 16)
+                        self.assertEqual(len(expected), 32)
+                        parameters = dict(n=131072, r=8, p=1, dklen=32, maxmem=256 * 1024 * 1024)
+                        actual = hashlib.scrypt(password_bytes, salt=salt, **parameters)
+                        wrong = hashlib.scrypt(
+                            (password + "!").encode("utf-8"), salt=salt, **parameters
+                        )
+                        self.assertTrue(hmac.compare_digest(actual, expected))
+                        self.assertFalse(hmac.compare_digest(wrong, expected))
         self.assertEqual(len({value[:29] for value in hashes["bcrypt"]}), 3)
         self.assertEqual(len({value.split("$")[4] for value in hashes["argon2id"]}), 3)
+        self.assertEqual(len({value.split(":")[2] for value in hashes["pbkdf2"]}), 3)
+        self.assertEqual(len({value.split(":")[4] for value in hashes["scrypt"]}), 3)
 
     def test_shipped_hashes_verify_in_target_order(self):
         targets = read_lf_lines(DATA_DIR / "targets.txt")
+        existing_files = {path.name for path in (DATA_DIR / "hashes").glob("*.txt")}
+        expected_files = {f"{algorithm}.txt" for algorithm in ALGORITHMS}
+        self.assertEqual(existing_files, expected_files)
         hashes = {
             algorithm: read_lf_lines(DATA_DIR / "hashes" / f"{algorithm}.txt")
             for algorithm in ALGORITHMS
@@ -183,22 +235,26 @@ class HashArtifactTests(unittest.TestCase):
         for name in DATASET_FILES:
             with self.subTest(file=name):
                 self.assertEqual(
-                    (self.generated_data / name).read_bytes(), (DATA_DIR / name).read_bytes()
+                    (self.generated_data / name).read_bytes(), normalized_content(DATA_DIR / name)
                 )
-        self.assert_hashes_match(
-            read_lf_lines(self.generated_data / "targets.txt"), self.first_hashes
-        )
+        targets = read_lf_lines(self.generated_data / "targets.txt")
+        self.assert_hashes_match(targets, self.first_hashes)
+        self.assert_hashes_match(targets, self.second_hashes)
 
     def test_rerun_preserves_md5_and_renews_salted_hashes(self):
         self.assertEqual(self.first_hashes["md5"], self.second_hashes["md5"])
-        for algorithm in ("bcrypt", "argon2id"):
+        for algorithm in ("bcrypt", "argon2id", "pbkdf2", "scrypt"):
             for first, second in zip(self.first_hashes[algorithm], self.second_hashes[algorithm]):
                 with self.subTest(algorithm=algorithm):
                     self.assertNotEqual(first, second)
                     if algorithm == "bcrypt":
                         self.assertNotEqual(first[:29], second[:29])
-                    else:
+                    elif algorithm == "argon2id":
                         self.assertNotEqual(first.split("$")[4], second.split("$")[4])
+                    elif algorithm == "pbkdf2":
+                        self.assertNotEqual(first.split(":")[2], second.split(":")[2])
+                    else:
+                        self.assertNotEqual(first.split(":")[4], second.split(":")[4])
 
 
 class TargetInputTests(unittest.TestCase):

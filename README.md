@@ -1,24 +1,23 @@
 # Password Security Lab
 
-Bài tập lớn Cơ sở An toàn thông tin, nhóm 7 — **Hash & Bảo mật mật khẩu + Crack Demo**.
-Project gồm ứng dụng đăng ký/đăng nhập local (Blue Team) và thí nghiệm crack hash tổng hợp (Red Team).
+Bài tập lớn Cơ sở An toàn thông tin, nhóm 7 — **Ứng dụng xác thực người dùng và bảo mật mật khẩu**.
+Ứng dụng đăng ký/đăng nhập local (Blue Team) là sản phẩm trung tâm. Phần thực nghiệm hỗ trợ tìm hiểu MD5, bcrypt, Argon2id, PBKDF2-HMAC-SHA256 và scrypt với ba mật khẩu tổng hợp và một wordlist.
 
 ## Cấu trúc project
 
 | Vị trí | Nội dung |
 | --- | --- |
 | `src/` | Flask, giao diện HTML/CSS, khởi tạo SQLite và cấu hình Argon2id Blue Team. |
-| `scripts/create_demo_user.py`, `scripts/tune_argon2.py` | Tạo tài khoản demo và thử cost hash/verify của Blue Team. |
-| `scripts/generate_dataset.py`, `scripts/generate_hashes.py` | Sinh dữ liệu tổng hợp và 9 hash Red Team. |
-| `scripts/Benchmark_hash.py`, `scripts/plot_benchmark.py` | Đo hashing time và vẽ biểu đồ từ CSV. |
+| `scripts/create_demo_user.py` | Tạo tài khoản demo cho Blue Team. |
+| `scripts/generate_dataset.py`, `scripts/generate_hashes.py` | Sinh dữ liệu tổng hợp và 15 hash thực nghiệm. |
 | `data/` | `wordlist.txt`, `targets.txt`, `targets_metadata.csv` và `hashes/`. |
-| `lab/setup.md` | Hướng dẫn chi tiết Red Team: cài đặt, Wordlist, Rules, Mask, benchmark. |
-| `lab/evidence/`, `lab/results/` | 8 ảnh Hashcat; CSV và biểu đồ benchmark. |
-| `docs/https-local.md`, `tests/` | Hướng dẫn TLS và kiểm thử. |
+| `lab/setup.md` | Hướng dẫn dataset, định dạng và tham số hash thực nghiệm. |
+| `lab/evidence/` | 5 ảnh Wordlist Attack cũ cho ba thuật toán ban đầu. |
+| `docs/blue-team-v2-guide.md`, `docs/https-local.md`, `tests/` | Học mã nguồn V2, chạy TLS và kiểm thử. |
 
 ## Cài đặt Python
 
-Môi trường đã dùng: Windows 11, Python **3.14.7**. Dependency biểu đồ yêu cầu Python >=3.11.
+Môi trường đã dùng: Windows 11, Python **3.14.7**.
 Tại thư mục gốc, tạo `.venv` một lần nếu chưa có, rồi cài dependency:
 
 ```powershell
@@ -27,44 +26,60 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r scripts/requirements-redteam.txt
 ```
 
-`requirements.txt` chứa Flask/argon2-cffi; `scripts/requirements-redteam.txt` chứa bcrypt/argon2-cffi/matplotlib.
-Nếu không dùng được `py`, dùng đường dẫn Python thật theo [hướng dẫn Windows](lab/setup.md#2-chuẩn-bị-python-trên-windows).
+`requirements.txt` chứa Flask/argon2-cffi; `scripts/requirements-redteam.txt` chứa bcrypt/argon2-cffi.
+Nếu không dùng được `py`, dùng đường dẫn đến Python cài trên máy.
 Muốn gõ ngắn, kích hoạt `.\.venv\Scripts\Activate.ps1` rồi dùng `python` thay đường dẫn dài.
 Hashcat/PoCL cài riêng trên Kali; không sao chép `.venv` Windows sang VM.
 
-## Blue Team
+## Blue Team V2
 
-### Chức năng đã triển khai
+[Hướng dẫn học mã nguồn và bảo vệ Blue Team V2](docs/blue-team-v2-guide.md) giải thích kiến trúc, database, từng route/hàm, luồng dữ liệu, cơ chế bảo mật, giới hạn và kịch bản demo.
 
-- Register kiểm tra dữ liệu, băm `password + pepper` bằng Argon2id; SQLite lưu `id, username, password_hash`.
-- Login tìm username bằng SQL có tham số, dùng `verify()` để kiểm tra mật khẩu.
-- Đăng nhập thành công tạo session; `/home` yêu cầu đăng nhập; Logout xóa session.
-- Form kiểm tra mã CSRF khi nhận POST; cookie có `Secure`, `HttpOnly`, `SameSite=Lax`.
-- App dùng HTTPS local; username không tồn tại và password sai nhận cùng thông báo.
+### Chức năng và cấu trúc
 
-Salt được thư viện sinh ngẫu nhiên và nằm trong hash; pepper lấy từ môi trường, không lưu trong database.
-Cấu hình ở `src/argon2_config.json`: **64 MiB, t=3, p=4**; t là số lượt xử lý, p là mức song song. Cost làm tăng chi phí mỗi lần băm.
+- Register kiểm tra username, xác nhận và policy mật khẩu mới **15–128 ký tự**; cho phép khoảng trắng/ký tự in được, không tự sửa password; từ chối một danh sách mật khẩu phổ biến nhỏ.
+- Login có thông báo lỗi thống nhất, DUMMY_HASH, giới hạn **5 lượt/cặp username + IP trong 60 giây** và **20 lượt/nguồn IP trong 60 giây**.
+- `/home` hoặc `/account` hiển thị tài khoản và 10 sự kiện bảo mật gần nhất của chính người đang đăng nhập.
+- Change Password xác minh mật khẩu hiện tại, áp dụng policy mới, tạo salt/hash mới và yêu cầu login lại. `auth_version` làm cookie cũ bị từ chối khi truy cập trang được bảo vệ tiếp theo.
+- Logout dùng POST, ghi sự kiện và xóa phiên hiện tại; không tuyên bố thu hồi mọi cookie chỉ bằng logout.
+- Giữ HTTPS local, SQL có tham số, CSRF, cookie `secure_login_v2` có `Secure`, `HttpOnly`, `SameSite=Lax`, hạn tuổi chữ ký 30 phút và trang động `no-store`.
 
-### Chạy ứng dụng
+`app.py` chứa route; `database.py` chỉ chứa SQL/nhật ký/limiter dùng khi chạy web; `init_db.py` giữ kiểm tra/tạo schema và nhập V1; `security.py` dùng chung hash/verify/policy/CSRF; `config.py` chứa đường dẫn/ngưỡng; `https_server.py` giữ xử lý TLS. Không dùng Blueprint, ORM hoặc frontend framework.
 
-Sau khi cài dependency, khởi tạo bảng nếu chưa có:
+Salt được thư viện sinh ngẫu nhiên và nằm trong hash; pepper lấy từ `PASSWORD_PEPPER`, không lưu trong database.
+Cấu hình ở `src/argon2_config.json` vẫn là **64 MiB, t=3, p=4**. Policy mới không cản việc login bằng mật khẩu ngắn của tài khoản V1 đã được nhập.
+
+### Database V2 và bảo toàn tài khoản V1
+
+Ứng dụng V2 dùng **`users-v2.db`**, gồm `users`, `security_events`, `login_attempts`. File `users.db` của V1 được giữ nguyên; bản sao lưu local nằm trong `backups/users-v1-before-v2-*.db`. Các database/bản sao lưu không đưa vào Git.
+
+Khởi tạo hoặc kiểm tra schema V2 mà không xóa dữ liệu đang có:
 
 ```powershell
 $pythonExe = (Resolve-Path ".\.venv\Scripts\python.exe").Path
 & $pythonExe src\init_db.py
 ```
 
-**Chỉ khi thiết lập mới, chưa có tài khoản**, tạo pepper và khóa session một lần:
+Chỉ khi V2 còn rỗng và muốn chuyển tài khoản V1, dùng:
+
+```powershell
+& $pythonExe src\init_db.py --import-legacy
+```
+
+Nếu đã chuyển tài khoản trong lần nâng cấp này thì **bỏ qua lệnh nhập**. Lệnh nhập giữ ID/username/hash, đọc V1 ở chế độ chỉ đọc và từ chối nhập đè V2 có dữ liệu. V1 không có ngày tạo tài khoản nên tài khoản nhập hiển thị “V1 chưa ghi nhận”.
+
+### Chạy ứng dụng HTTPS
+
+Nếu đã có tài khoản hoặc nhập hash V1, cấp lại **đúng pepper cũ** và khóa session đã lưu riêng. App không tự đọc `.env`; các biến môi trường chỉ tồn tại trong terminal hiện tại. Không sinh pepper mới cho hash cũ.
+
+**Chỉ với môi trường hoàn toàn mới chưa có tài khoản/hash cần giữ**, có thể sinh bí mật một lần:
 
 ```powershell
 $env:PASSWORD_PEPPER = & $pythonExe -c "import secrets; print(secrets.token_hex(32))"
 $env:FLASK_SECRET_KEY = & $pythonExe -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Nếu đã có tài khoản, cấp lại đúng pepper và khóa session cũ từ nơi lưu riêng; không sinh pepper mới.
-App không tự đọc `.env`; các biến trên chỉ tồn tại trong terminal hiện tại. Đổi pepper làm mật khẩu cũ không khớp.
-
-Tạo certificate/private key ngoài repository theo [hướng dẫn HTTPS](docs/https-local.md#2-tạo-certificate-và-private-key-một-lần), rồi chạy trong terminal đã có hai biến trên:
+Tạo certificate/private key ngoài repository theo [hướng dẫn HTTPS](docs/https-local.md#2-tạo-certificate-và-private-key-một-lần); nếu hai file cũ vẫn còn thì dùng lại. Chạy trong terminal đã có đúng pepper và secret key:
 
 ```powershell
 $tlsDir = Join-Path $env:LOCALAPPDATA "SecureLoginLab\tls"
@@ -73,62 +88,37 @@ $env:TLS_KEY_FILE = Join-Path $tlsDir "local.key"
 & $pythonExe src\app.py
 ```
 
-Mở **https://127.0.0.1:5000/**, thử **Đăng ký → Đăng nhập → Home → Logout**; `Ctrl+C` để dừng.
-Certificate tự ký gây cảnh báo trình duyệt: chỉ tiếp tục với certificate lab do mình tạo.
-Dùng `src/app.py` để áp dụng TLS; `flask run` thông thường không chạy phần cấu hình này.
-Script `create_demo_user.py` là cách tạo tài khoản `demo` từ terminal, không bắt buộc khi dùng Register.
-Muốn thử cost Blue Team: dừng web, giữ `PASSWORD_PEPPER` và chạy `& $pythonExe scripts\tune_argon2.py`.
+Mở **https://127.0.0.1:5000/**. Browser cảnh báo certificate tự ký: chỉ tiếp tục với certificate lab do mình tạo.
+Thử **Register → Login → Quản lý tài khoản → Change Password → Login lại → Logout**; `Ctrl+C` để dừng.
+Dùng `src/app.py` để kiểm tra schema và áp dụng TLS; `flask run` thông thường không chạy đường khởi động này.
 
-## Red Team
+`create_demo_user.py` tạo tài khoản `demo` trong V2 bằng policy và helper hash chung, không bắt buộc khi dùng Register.
+Đổi pepper làm hash cũ không khớp; đổi secret key làm các cookie ký bằng khóa cũ không hợp lệ.
 
-### Dataset và hash
+## Thực nghiệm so sánh hash
 
-Dữ liệu có **1.000 mật khẩu không trùng**, seed `7007`; đây là dữ liệu học tập, không lấy từ dữ liệu rò rỉ.
-Ba mục tiêu ở `targets.txt`: hai mục tiêu nằm trong wordlist (dòng **25, 650**), một mục tiêu ở ngoài.
-Mỗi mục tiêu có MD5, bcrypt và Argon2id: **9 hash**; dòng n của mỗi file hash ứng với dòng n trong targets.
-MD5 không salt; bcrypt cost **10**; Argon2id **64 MiB, t=3, p=1**. Hai loại sau có salt ngẫu nhiên, không dùng pepper.
+Bộ dữ liệu gồm 1.000 ứng viên khác nhau và ba mật khẩu mục tiêu tổng hợp: hai mục tiêu ở dòng 25 và 650 của wordlist, mục tiêu còn lại không có trong wordlist. Mỗi mục tiêu được băm bằng MD5, bcrypt, Argon2id, PBKDF2-HMAC-SHA256 và scrypt: tổng cộng **15 hash**. Dòng n của mỗi file hash tương ứng dòng n trong `targets.txt`.
 
-**Dùng bộ `data/` hiện có để đối chiếu evidence.** Chỉ khi chủ động tạo lại, chạy:
+| Thuật toán | Tham số thực nghiệm | Mode Hashcat |
+| --- | --- | --- |
+| MD5 | Không salt; chỉ để minh họa | 0 |
+| bcrypt | Cost 10, salt 16 byte | 3200 |
+| Argon2id | 64 MiB, t=3, p=1, salt 16 byte | 34000, từ Hashcat 7.0 |
+| PBKDF2-HMAC-SHA256 | 600.000 vòng, salt 16 byte | 10900 |
+| scrypt | N=131072, r=8, p=1, salt 16 byte | 8900 |
+
+PBKDF2 và scrypt theo [khuyến nghị OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Định dạng và căn cứ tham số có tại [hướng dẫn thực nghiệm](lab/setup.md). Định dạng được đối chiếu với tài liệu và mã nguồn Hashcat; chưa chạy Hashcat với hai file hash mới. Ứng dụng dùng Argon2id có cấu hình riêng p=4 và pepper; thực nghiệm không dùng pepper.
+
+Dữ liệu đã có sẵn. Khi **chủ động ghi đè**, có thể sinh lại:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/generate_dataset.py
 .\.venv\Scripts\python.exe scripts/generate_hashes.py
 ```
 
-Hai script ghi đè dữ liệu/hash. Wordlist và targets tái lập được; bcrypt/Argon2id đổi salt/hash.
-Nếu sinh lại, phải chuyển lại hash sang Kali và ghi nhận evidence tương ứng, không dùng ảnh của bộ cũ.
+Nếu chỉ muốn tạo lại hash từ ba mục tiêu hiện có, chỉ chạy lệnh thứ hai. Script hash ghi đè cả năm file; salt ngẫu nhiên làm hash có salt thay đổi. Giữ bộ hash cũ nếu cần đối chiếu ảnh thực nghiệm cũ.
 
-### Hashcat và benchmark
-
-Hashcat đã chạy trên Kali VM bằng CPU/PoCL, phiên bản **7.1.2**.
-Wordlist thử các từ sẵn có; Rules biến đổi từ trong wordlist; Mask sinh ứng viên theo mẫu ký tự.
-Xem [lab/setup.md](lab/setup.md) để cài công cụ và chạy lại Wordlist, Rules, Mask với đúng mode và potfile.
-
-Benchmark Python chạy trên Windows, độc lập với Flask và dữ liệu crack:
-
-```powershell
-.\.venv\Scripts\python.exe scripts/Benchmark_hash.py
-.\.venv\Scripts\python.exe scripts/plot_benchmark.py
-```
-
-Lệnh đầu ghi đè [benchmark_summary.csv](lab/results/benchmark_summary.csv); lệnh sau đọc CSV, ghi đè [cost_trends.png](lab/results/cost_trends.png).
-Phải chạy cả hai để ảnh được cập nhật. Không tạo thư mục timestamp.
-MD5 đo 5 đợt × 10.000 hash, lấy trung vị thời gian trung bình mỗi đợt; bcrypt/Argon2id đo 5 lần/cấu hình.
-Có warm-up; thời gian sinh salt được tính cho cả bcrypt và Argon2id. Đơn vị **ms/hash**.
-Các cấu hình là bcrypt cost 10/11/12 và Argon2id 32 MiB/t=3, 64 MiB/t=3, 64 MiB/t=4, đều p=1.
-
-## Kết quả chính
-
-| Thí nghiệm | Kết quả đã ghi nhận |
-| --- | --- |
-| Wordlist, cả ba thuật toán | **2/3 mục tiêu**: tìm đủ hai mật khẩu có trong wordlist; mật khẩu thứ ba ở ngoài tập ứng viên. |
-| Rules MD5, `u$!` (viết hoa + thêm `!`) | **0 hash tìm mới**; 2/3 total trong ảnh là kết quả potfile. |
-| Mask MD5, 7 chữ thường + 2 chữ số | **1/3 tìm mới**, là mục tiêu đầu đã được Wordlist tìm ra; không cộng thành 3 mật khẩu khác nhau. |
-| Benchmark CPU | CSV có 7 dòng cấu hình; biểu đồ tách bcrypt và Argon2id vì cost khác đơn vị. |
-
-Xem [8 ảnh evidence và giải thích](lab/setup.md#8-evidence-và-kết-luận-thực-tế).
-Ảnh Argon2id `05` ghi 2/3 tìm mới; ảnh `04` là lượt cũ có potfile, không ghép thành một phiên.
-`Recovered total` có thể gồm kết quả cũ; `new` là tìm mới. `Exhausted`/`Progress 100%` nghĩa là hết tập ứng viên, không phải tìm đủ mọi mật khẩu.
+Năm ảnh tại `lab/evidence/` là kết quả Wordlist cũ cho MD5, bcrypt và Argon2id, không phải kết quả của hai thuật toán mới. Không suy ra thuật toán mạnh nhất chỉ từ số mật khẩu tìm được trong một thử nghiệm nhỏ; kết quả còn phụ thuộc dữ liệu và cấu hình. Argon2id được chọn cho ứng dụng vì là thuật toán lưu mật khẩu có thể điều chỉnh chi phí tính toán và bộ nhớ.
 
 ## Kiểm thử
 
@@ -138,18 +128,10 @@ Sau khi cài cả hai file requirements, chạy tại thư mục gốc:
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
-Test Blue Team dùng database/secret tạm để kiểm tra đăng ký, đăng nhập, session, CSRF và HTTPS.
-Test dataset kiểm tra wordlist, mục tiêu, 9 hash và salt; phần thử sinh lại dùng thư mục tạm.
-Test HTTPS cần OpenSSL; một số test được bỏ qua nếu thiếu công cụ. Không dùng database thật để test.
+Test Blue Team dùng database và secret tạm. Test dataset kiểm tra thứ tự, 15 hash, salt và xác minh mật khẩu đúng/sai. Một số test HTTPS cần OpenSSL. Không dùng database thật để test.
 
-## Giới hạn và sử dụng có trách nhiệm
+## Giới hạn
 
-- **Thí nghiệm minh họa:** MD5 và crack offline chỉ dùng mật khẩu/hash tổng hợp do nhóm tạo trong lab được phép.
-- **Chưa thực hiện trong Red Team:** Rainbow Table, Timing Attack Comparison, benchmark verification/GPU; không dùng John the Ripper trên nhánh này.
-- Không tìm được mật khẩu trong wordlist/mask không chứng minh mật khẩu hoặc thuật toán không thể bị crack.
-- Năm lần đo còn chịu ảnh hưởng của máy, tải nền và nhiệt độ; không so trực tiếp benchmark Python với Speed của Hashcat hoặc suy ra hiệu năng GPU.
-- Flask development server/certificate tự ký phục vụ local, không phải cấu hình production.
-- Không dùng mật khẩu thật, dữ liệu rò rỉ có thông tin cá nhân hoặc thử mật khẩu trên dịch vụ bên ngoài; không đưa database, pepper, khóa session hay private key vào Git.
-- Với demo 5–10 phút, dùng evidence đã hoàn thành; lượt Mask trong ảnh mất khoảng **5 giờ 10 phút**.
+Chỉ dùng mật khẩu tổng hợp do nhóm tạo trong lab được phép. Flask development server và certificate tự ký phục vụ local, không phải cấu hình production. Không đưa database, pepper, khóa session hay private key vào Git.
 
-Lịch sử triển khai theo Git: [CHANGELOG.md](CHANGELOG.md).
+Lịch sử triển khai: [CHANGELOG.md](CHANGELOG.md).

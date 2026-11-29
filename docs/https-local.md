@@ -1,15 +1,15 @@
 # HTTPS/TLS local — Secure Login Lab
 
-Lab chạy tại **https://127.0.0.1:5000/**, dùng Flask development server và HTML/CSS thuần. Các bước dưới không đổi database, Argon2id, salt, pepper, cost tuning hay luồng Register/Login/Logout và session.
+Lab V2 chạy tại **https://127.0.0.1:5000/**, dùng Flask development server và HTML/CSS thuần. V2 dùng `users-v2.db`; `users.db` của V1 được giữ riêng. Hướng dẫn này tập trung vào TLS; kiến trúc, chuyển tài khoản, policy, session và các chức năng mới được giải thích trong [hướng dẫn học Blue Team V2](blue-team-v2-guide.md).
 
 ```text
 Browser
   ↓ HTTPS/TLS: bảo vệ dữ liệu trên đường truyền
 Flask
-  ↓ Register / Login / Logout + Session
+  ↓ Register / Login / Account / Change Password / Logout + Session
 Argon2id + salt + pepper: bảo vệ mật khẩu khi lưu
   ↓
-users.db
+users-v2.db
 ```
 
 ## Vì sao chọn certificate tự ký?
@@ -22,12 +22,12 @@ Dừng tiến trình Flask cũ bằng `Ctrl+C` trong terminal đang chạy nó, 
 
 ```powershell
 cd C:\password-security-lab
-$pythonExe = "C:\Users\ADMIN\AppData\Local\Python\pythoncore-3.14-64\python.exe"
+$pythonExe = (Resolve-Path ".\.venv\Scripts\python.exe").Path
 $opensslExe = "C:\Program Files\Git\usr\bin\openssl.exe"
 & $opensslExe version
 ```
 
-Nếu dùng Python hoặc OpenSSL ở nơi khác, thay hai đường dẫn trên. Nếu mở cửa sổ mới, cấp lại **đúng** pepper và khóa session từ nơi bạn đã lưu riêng. Không sinh lại pepper khi `users.db` đã có tài khoản: hash cũ cần pepper cũ để verify. Đổi khóa session làm phiên đăng nhập cũ hết hiệu lực.
+Nếu `.venv` chưa có, cài môi trường theo [README](../README.md). Nếu dùng Python hoặc OpenSSL ở nơi khác, thay đường dẫn tương ứng. Nếu mở cửa sổ mới, cấp lại **đúng** pepper và khóa session từ nơi bạn đã lưu riêng. Không sinh lại pepper khi đã có tài khoản V1 hoặc V2: hash cũ cần pepper cũ để verify. Đổi khóa session làm cookie ký bằng khóa cũ hết hiệu lực.
 
 App không tự đọc `.env`. Các lệnh `$env:...` chỉ áp dụng cho PowerShell hiện tại và tiến trình chạy từ cửa sổ đó; chúng không tự lưu cho lần khởi động sau. Với máy mới hoàn toàn chưa có database hoặc tài khoản, xem các bước cài đặt ban đầu trong [README](../README.md).
 
@@ -74,7 +74,13 @@ Private key tuyệt đối không commit Git. `.gitignore` đã chặn các mẫ
 
 ## 3. Cho Flask đọc hai file và chạy HTTPS
 
-Trong PowerShell đã có đúng pepper và khóa session:
+Trong PowerShell đã có đúng pepper và khóa session, khởi tạo/kiểm tra database V2 trước:
+
+```powershell
+& $pythonExe src\init_db.py
+```
+
+Lệnh này không xóa tài khoản trong schema V2 đã có. Chỉ khi V2 còn rỗng và cần nhập tài khoản từ `users.db`, dùng `& $pythonExe src\init_db.py --import-legacy` thay thế. Nếu đã nhập trong lần nâng cấp thì bỏ qua việc nhập lại. Hai database là hai file khác nhau; không sửa schema V1 tại chỗ. Sau đó đặt đường dẫn TLS và chạy:
 
 ```powershell
 $tlsDir = Join-Path $env:LOCALAPPDATA "SecureLoginLab\tls"
@@ -91,15 +97,15 @@ if (-not (Test-Path -LiteralPath $env:TLS_KEY_FILE -PathType Leaf)) {
 & $pythonExe src\app.py
 ```
 
-`src/app.py` lấy đường dẫn từ `TLS_CERT_FILE` và `TLS_KEY_FILE`, rồi truyền vào:
+`src/app.py` gọi `init_db.check_database()` để kiểm tra schema V2 trước khi phục vụ request, rồi gọi `run_https(app)` trong `src/https_server.py`. Các hàm kiểm tra/tạo schema và nhập V1 nằm trong `src/init_db.py`; `src/database.py` chỉ giữ SQL dùng lúc web hoạt động. Hàm chạy HTTPS đọc `TLS_CERT_FILE` và `TLS_KEY_FILE`, rồi truyền context TLS cho Flask:
 
 ```python
-tls_context = LocalHTTPSContext(ssl.PROTOCOL_TLS_SERVER)
-tls_context.load_cert_chain(cert_file, key_file)
+context = LocalHTTPSContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(cert_file, key_file)
 app.run(
     host="127.0.0.1",
     port=5000,
-    ssl_context=tls_context,
+    ssl_context=context,
     request_handler=LocalHTTPSRequestHandler,
     threaded=True,
 )
@@ -107,7 +113,7 @@ app.run(
 
 Werkzeug thực sự nạp certificate và private key để thiết lập TLS; đây không chỉ là đổi chữ `http` thành `https`. Thiếu biến TLS, app dừng với thông báo cấu hình; đường dẫn sai hoặc cặp file không hợp lệ khiến server không khởi động. [Werkzeug: SSL/TLS](https://werkzeug.palletsprojects.com/en/stable/serving/#ssl).
 
-`LocalHTTPSContext` chuyển TLS handshake sang worker xử lý từng kết nối. Nếu browser mở sẵn một kết nối nhưng chưa gửi handshake, kết nối đó không chặn toàn bộ server. `LocalHTTPSRequestHandler` đặt timeout 10 giây cho việc chờ handshake/request. Kết nối vẫn bắt buộc dùng TLS trước khi Flask đọc form; không chuyển dữ liệu sang HTTP.
+Hai lớp `LocalHTTPSContext` và `LocalHTTPSRequestHandler` nằm trong `src/https_server.py`. Lớp đầu chuyển TLS handshake sang worker xử lý từng kết nối. Nếu browser mở sẵn một kết nối nhưng chưa gửi handshake, kết nối đó không chặn toàn bộ server. Lớp sau đặt timeout 10 giây cho việc chờ handshake/request. Kết nối vẫn bắt buộc dùng TLS trước khi Flask đọc form; không chuyển dữ liệu sang HTTP.
 
 Dùng `python src\app.py` theo lệnh trên. `flask run` thông thường không chạy khối `__main__` chứa cấu hình này. Cổng 5000 chỉ phục vụ HTTPS, không có HTTP song song hoặc redirect HTTP. Nhấn `Ctrl+C` để dừng server; khởi động lại sau khi sửa code.
 
@@ -127,18 +133,20 @@ $certFile = Join-Path $env:LOCALAPPDATA "SecureLoginLab\tls\local.crt"
 
 Lệnh chỉ đọc certificate công khai; không mở hoặc in private key. Khi certificate hết hạn, tạo cặp mới ở vị trí mới rồi cập nhật hai biến đường dẫn, giữ cặp cũ cho tới khi đã kiểm tra cặp mới hoạt động.
 
-## 5. Kiểm tra Register / Login / Logout
+## 5. Kiểm tra các chức năng V2 trên HTTPS
 
 Thử với dữ liệu giả dành riêng cho lab:
 
-1. Mở `/register`, đăng ký username mới với password và confirm password giống nhau. Thành công phải chuyển về login; chưa tự đăng nhập.
-2. Đăng nhập tài khoản vừa tạo. Phải vào `/home`, hiển thị đúng username và giao diện dashboard.
+1. Mở `/register`, đăng ký username mới với password 15–128 ký tự và confirm password giống nhau. Thành công phải chuyển về login; chưa tự đăng nhập.
+2. Đăng nhập tài khoản vừa tạo. Phải vào `/home`, hiển thị đúng tài khoản và lịch sử cá nhân; `/account` mở cùng trang này.
 3. Bấm Logout. Phải về login; truy cập lại `https://127.0.0.1:5000/home` phải được đưa về login.
 4. Thử password sai và username không tồn tại: cùng nhận lỗi đăng nhập chung. Thử username trùng hoặc confirm password khác: nhận lỗi rõ ràng, không sửa tài khoản cũ.
 5. Đăng nhập lại một tài khoản đã có trước khi sửa HTTPS. Kết quả đúng xác nhận pepper cũ vẫn được cấp chính xác.
 6. Trong DevTools → Network, xem URL của trang và các POST: đều bắt đầu bằng `https://127.0.0.1:5000`. Logout vẫn là POST và form vẫn có CSRF token ẩn.
-7. Trong DevTools → Application/Storage → Cookies, kiểm tra cookie `session` có `Secure`, `HttpOnly`, `SameSite=Lax`. Nếu chưa thấy cookie, tải lại trang và mở một form.
+7. Trong DevTools → Application/Storage → Cookies, kiểm tra cookie `secure_login_v2` có `Secure`, `HttpOnly`, `SameSite=Lax`. Nếu chưa thấy cookie, tải lại trang và mở một form.
 8. Thu nhỏ browser về kích thước điện thoại; form và dashboard phải vừa màn hình, chữ và nút dễ đọc, không tràn ngang.
+9. Đổi mật khẩu bằng `/change-password`; phải yêu cầu đăng nhập lại. Mật khẩu cũ thất bại, mật khẩu mới thành công; các cookie cũ bị từ chối khi truy cập trang được bảo vệ tiếp theo.
+10. Thử sai 5 lần trong 60 giây với cùng username/IP rồi gửi thêm một lần: phải nhận HTTP 429 và `Retry-After`. Chờ hết thời hạn rồi thử lại. Xem [hướng dẫn V2](blue-team-v2-guide.md#12-thuật-toán-giới-hạn-đăng-nhập) để hiểu giới hạn nguồn IP và lượt đang xử lý.
 
 DevTools vẫn xem được dữ liệu form do bạn gửi, vì browser là một đầu của kết nối TLS. Điều đó không có nghĩa dữ liệu trên đường truyền đang ở dạng rõ.
 
@@ -146,8 +154,10 @@ Chạy bộ test sẵn có từ cửa sổ PowerShell thứ hai để kiểm tra
 
 ```powershell
 cd C:\password-security-lab
-$pythonExe = "C:\Users\ADMIN\AppData\Local\Python\pythoncore-3.14-64\python.exe"
-& $pythonExe -B -m unittest discover -s tests -v
+$pythonExe = (Resolve-Path ".\.venv\Scripts\python.exe").Path
+& $pythonExe -B -m unittest discover -s tests -p test_login.py -v
+& $pythonExe -B -m unittest discover -s tests -p test_account_v2.py -v
+& $pythonExe -B -m unittest discover -s tests -p test_https.py -v
 ```
 
 `tests/test_https.py` còn tạo certificate/key tạm bên ngoài repository và chạy server TLS thật: kiểm tra certificate chưa được tin cậy, hostname sai, cookie HTTPS và Register → Login → Logout trên database tạm. Test cũng giữ một kết nối TCP chưa gửi TLS handshake để kiểm tra rằng các request HTTPS khác vẫn hoạt động. Test này cần OpenSSL; nếu không tìm thấy thì được bỏ qua, còn các test auth vẫn chạy. Trên máy này OpenSSL đi kèm Git đã được tìm thấy và test TLS đã chạy thành công.
@@ -160,7 +170,7 @@ Test tự động không thay thế việc xem và chấp nhận đúng certific
 - `SESSION_COOKIE_HTTPONLY=True`: JavaScript không đọc được cookie session qua `document.cookie`.
 - `SESSION_COOKIE_SAMESITE="Lax"`: hạn chế cookie trong nhiều yêu cầu từ website khác, vẫn phù hợp với điều hướng thông thường. CSRF token hiện tại tiếp tục kiểm tra POST; `SameSite` không thay thế token.
 
-Các cờ này bảo vệ việc sử dụng cookie; cách tạo và xóa session khi login/logout được giữ nguyên. [Flask: cookie options](https://flask.palletsprojects.com/en/stable/web-security/#set-cookie-options).
+Các cờ này bảo vệ việc sử dụng cookie. V2 dùng tên `secure_login_v2` để tách cookie V1, kiểm tra tuổi chữ ký tối đa 30 phút và đối chiếu `auth_version` trong DB khi xác thực trang cá nhân. Logout xóa phiên hiện tại; đổi mật khẩu tăng version để các cookie cũ bị từ chối ở lần kiểm tra tiếp theo. [Flask: cookie options](https://flask.palletsprojects.com/en/stable/web-security/#set-cookie-options).
 
 ## Certificate, private key và TLS handshake
 
@@ -182,10 +192,10 @@ Handshake ở mức tổng quan:
 | Cơ chế | Bảo vệ ở đâu? | Vai trò |
 | --- | --- | --- |
 | HTTPS/TLS | Browser ↔ Flask | Mã hóa dữ liệu đang truyền và phát hiện sửa đổi; xác thực server phụ thuộc việc kiểm tra certificate đáng tin cậy. |
-| Argon2id | Trước khi ghi `users.db` | Băm một chiều với cost để tăng chi phí thử mật khẩu khi hash bị lộ. |
+| Argon2id | Trước khi ghi `users-v2.db` | Băm một chiều với cost để tăng chi phí thử mật khẩu khi hash bị lộ. |
 | Salt | Trong mỗi hash | Giá trị ngẫu nhiên riêng do Argon2id tự sinh; tránh cùng mật khẩu tạo cùng hash và giảm hiệu quả bảng băm sẵn. |
 | Pepper | Môi trường của app | Bí mật bổ sung hiện được ghép với password trước khi băm; không lưu trong database. |
 
 HTTPS giữ credential khó bị đọc hoặc sửa trên đường truyền. Sau khi TLS giải mã tại Flask, app vẫn cần nhận password để verify; Argon2id + salt + pepper bảo vệ bản lưu. Hai lớp bổ sung cho nhau. Với self-signed, cần nhận diện đúng certificate local thay vì mặc nhiên tin mọi cảnh báo. [MDN: các thuộc tính bảo vệ của TLS](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Transport_Layer_Security).
 
-Giao diện không hiển thị pepper, private key hay password hash. Các tham số Argon2id và dữ liệu trong `users.db` không cần thay đổi để bật HTTPS.
+Giao diện không hiển thị pepper, private key hay password hash. V2 giữ nguyên tham số Argon2id; nhập tài khoản giữ nguyên hash và không sửa `users.db` của V1.
