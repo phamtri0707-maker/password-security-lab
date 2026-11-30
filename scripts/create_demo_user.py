@@ -1,17 +1,18 @@
-import json
+"""Tạo tài khoản demo trong database V2 bằng cùng chính sách và hàm băm của web."""
+
 import os
 import sqlite3
+import sys
+import time
 from getpass import getpass
 from pathlib import Path
 
-from argon2 import PasswordHasher
-
-
+# Script nằm trong scripts/, còn các hàm dùng chung nằm trong src/.
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT_DIR / "users.db"
-ARGON2_PARAMETERS = json.loads(
-    (ROOT_DIR / "src" / "argon2_config.json").read_text(encoding="utf-8")
-)
+sys.path.insert(0, str(ROOT_DIR))
+from src import config, database, init_db, security
+
+DB_PATH = config.DB_PATH
 
 
 def create_demo_user():
@@ -20,28 +21,28 @@ def create_demo_user():
         raise SystemExit("Set PASSWORD_PEPPER before creating the demo user.")
     if not DB_PATH.is_file():
         raise SystemExit("Database missing. Run src/init_db.py first.")
-
-    password = getpass("Password for demo: ")
-    if not password:
-        raise SystemExit("Password must not be empty.")
-
-    # Dùng cùng cấu hình với app; thư viện tự sinh salt ngẫu nhiên.
-    password_hash = PasswordHasher(**ARGON2_PARAMETERS).hash(password + pepper)
-
-    # mode=rw chỉ mở database đã có, không tự tạo database mới.
-    connection = sqlite3.connect(DB_PATH.as_uri() + "?mode=rw", uri=True)
     try:
-        connection.execute(
-            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-            ("demo", password_hash),
-        )
-        connection.commit()
+        init_db.check_database(DB_PATH)
+    except RuntimeError as error:
+        raise SystemExit(str(error))
+
+    password = getpass("Password for demo (15-128 characters): ")
+    message = security.password_error(password, password)
+    if message is not None:
+        raise SystemExit(message)
+
+    existing_user = database.get_user_by_username(DB_PATH, "demo")
+    if existing_user is not None:
+        print("User 'demo' already exists. No changes made.")
+        return
+
+    password_hash = security.hash_password(password, pepper)
+    try:
+        database.create_user(DB_PATH, "demo", password_hash, int(time.time()))
     except sqlite3.IntegrityError:
         print("User 'demo' already exists. No changes made.")
     else:
         print("Created demo user: demo")
-    finally:
-        connection.close()
 
 
 if __name__ == "__main__":

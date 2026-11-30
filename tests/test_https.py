@@ -42,7 +42,11 @@ class HttpsStartupTests(unittest.TestCase):
         for paths in [{}, {"TLS_CERT_FILE": "cert.pem"}, {"TLS_KEY_FILE": "key.pem"}]:
             with self.subTest(configured_paths=list(paths)):
                 environment = {**self.startup_environment(), **paths}
-                with patch.dict(os.environ, environment), patch("flask.Flask.run") as run:
+                with (
+                    patch.dict(os.environ, environment),
+                    patch.object(app_module.init_db, "check_database"),
+                    patch("flask.Flask.run") as run,
+                ):
                     with self.assertRaisesRegex(RuntimeError, "TLS_CERT_FILE and TLS_KEY_FILE"):
                         runpy.run_path(app_module.__file__, run_name="__main__")
                     run.assert_not_called()
@@ -58,11 +62,13 @@ class HttpsStartupTests(unittest.TestCase):
             }
             with (
                 patch.dict(os.environ, environment),
+                patch.object(app_module.init_db, "check_database") as check_database,
                 patch("ssl.SSLContext.load_cert_chain") as load_cert_chain,
                 patch("flask.Flask.run") as run,
             ):
                 runpy.run_path(app_module.__file__, run_name="__main__")
             load_cert_chain.assert_called_once_with(cert, key)
+            check_database.assert_called_once()
             context = run.call_args.kwargs["ssl_context"]
             handler = run.call_args.kwargs["request_handler"]
             self.assertIsInstance(context, ssl.SSLContext)
@@ -89,7 +95,7 @@ class QuietRequestHandler(app_module.LocalHTTPSRequestHandler):
 
 
 class LiveHttpsTests(unittest.TestCase):
-    def test_real_tls_register_login_logout(self):
+    def test_real_tls_register_login_change_password_logout(self):
         openssl = shutil.which("openssl")
         if not openssl:
             git_openssl = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/usr/bin/openssl.exe"
@@ -185,6 +191,8 @@ class LiveHttpsTests(unittest.TestCase):
             _, form, headers = visit("/register", timeout=2)
         for attribute in ["Secure", "HttpOnly", "SameSite=Lax"]:
             self.assertIn(attribute, headers["Set-Cookie"])
+        self.assertIn(app_module.app.config["SESSION_COOKIE_NAME"] + "=",
+                      headers["Set-Cookie"])
         self.assertEqual(headers["Cache-Control"], "no-store")
         insecure_request = Request(origin.replace("https://", "http://") + "/")
         cookies.add_cookie_header(insecure_request)
@@ -207,6 +215,24 @@ class LiveHttpsTests(unittest.TestCase):
         self.assertNotIn(pepper, home)
         self.assertNotIn(password, home)
 
+        _, change_form, _ = visit("/change-password")
+        new_password = secrets.token_urlsafe(24)
+        url, login_form, _ = visit("/change-password", {
+            "current_password": password, "new_password": new_password,
+            "confirm_password": new_password, "csrf_token": token(change_form),
+        })
+        self.assertEqual(urlsplit(url).path, "/")
+        self.assertEqual(urlsplit(visit("/home")[0]).path, "/")
+        url, login_form, _ = visit("/", {
+            "username": "tls_student", "password": password,
+            "csrf_token": token(login_form),
+        })
+        self.assertEqual(urlsplit(url).path, "/")
+        url, home, _ = visit("/", {
+            "username": "tls_student", "password": new_password,
+            "csrf_token": token(login_form),
+        })
+        self.assertEqual(urlsplit(url).path, "/home")
         url, _, _ = visit("/logout", {"csrf_token": token(home)})
         self.assertEqual(urlsplit(url).path, "/")
         self.assertEqual(urlsplit(visit("/home")[0]).path, "/")
@@ -215,7 +241,7 @@ class LiveHttpsTests(unittest.TestCase):
             password_hash = connection.execute("SELECT password_hash FROM users").fetchone()[0]
         finally:
             connection.close()
-        self.assertTrue(app_module.PASSWORD_HASHER.verify(password_hash, password + pepper))
+        self.assertTrue(app_module.PASSWORD_HASHER.verify(password_hash, new_password + pepper))
 
 
 if __name__ == "__main__":
