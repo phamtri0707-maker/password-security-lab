@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="eyebrow">Kiểm tra yêu cầu</p>
+<h1>{{ title }}</h1>
+<p class="message message-error" role="alert">{{ message }}</p>
+<p class="form-link"><a href="{{ url_for('login') }}">Mở lại trang đăng nhập</a></p>
+{% endblock %}

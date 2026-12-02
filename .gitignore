@@ -1,4 +1,7 @@
 users.db
+*.db
+*.db-*
+backups/
 
 __pycache__/
 *.py[cod]
