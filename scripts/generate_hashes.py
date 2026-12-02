@@ -16,7 +16,7 @@ BCRYPT_ROUNDS = 10
 ARGON2_PARAMETERS = {
     "time_cost": 3,
     "memory_cost": 65536,  # KiB: tổng cộng 64 MiB cho mỗi lần băm.
-    "parallelism": 1,
+    "parallelism": 4,
     "hash_len": 32,
     "salt_len": 16,
 }
@@ -140,7 +140,12 @@ def write_hashes(data_dir):
     hashes_dir = data_dir / "hashes"
     hashes_dir.mkdir(parents=True, exist_ok=True)
     for algorithm, lines in hashes.items():
-        path = hashes_dir / f"{algorithm}.txt"
+        # Giữ đúng tên file Argon2id hiện có trong bộ dữ liệu của nhóm.
+        if algorithm == "argon2id":
+            filename = "argon2id-p4.txt"
+        else:
+            filename = f"{algorithm}.txt"
+        path = hashes_dir / filename
         path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 

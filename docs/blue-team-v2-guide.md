@@ -2,11 +2,11 @@
 
 Đề tài: **Thiết kế và xây dựng Module xác thực người dùng an toàn trên cơ sở đánh giá các thuật toán băm mật khẩu.**
 
-Tài liệu này giải thích mã nguồn trên nhánh `develop-v2`. Đây là ứng dụng minh họa chạy local, chưa phải hệ thống production. Khi học, mở song song tài liệu và các file được nhắc tới; bắt đầu từ một route trong `src/app.py`, rồi chỉ mở hàm mà route đó gọi.
+Tài liệu này giải thích mã nguồn trên nhánh `develop`. Đây là ứng dụng minh họa chạy local, chưa phải hệ thống production. Khi học, mở song song tài liệu và các file được nhắc tới; bắt đầu từ một route trong `src/app.py`, rồi chỉ mở hàm mà route đó gọi.
 
 ## 1. Ứng dụng làm gì và kiến trúc tổng quan
 
-V2 có đăng ký, đăng nhập, quản lý tài khoản cá nhân, đổi mật khẩu, đăng xuất, giới hạn lượt xác thực sai và nhật ký bảo mật. Các thí nghiệm MD5/bcrypt/Argon2id chỉ là phần hỗ trợ đề tài; đợt V2 không thay đổi dữ liệu hoặc kết quả thực nghiệm đó.
+V2 có đăng ký, đăng nhập, quản lý tài khoản cá nhân, đổi mật khẩu, đăng xuất, giới hạn lượt xác thực sai và nhật ký bảo mật. Các thí nghiệm MD5, bcrypt, Argon2id, PBKDF2-HMAC-SHA256 và scrypt chỉ là phần hỗ trợ đề tài.
 
 ```text
 Browser: HTML form + cookie

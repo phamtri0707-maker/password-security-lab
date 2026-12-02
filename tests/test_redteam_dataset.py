@@ -24,6 +24,14 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT_DIR / "data"
 DATASET_FILES = ("wordlist.txt", "targets.txt", "targets_metadata.csv")
 ALGORITHMS = ("md5", "bcrypt", "argon2id", "pbkdf2", "scrypt")
+# Tên file Argon2id ghi rõ cấu hình p=4 của bộ dữ liệu hiện tại.
+HASH_FILES = {
+    "md5": "md5.txt",
+    "bcrypt": "bcrypt.txt",
+    "argon2id": "argon2id-p4.txt",
+    "pbkdf2": "pbkdf2.txt",
+    "scrypt": "scrypt.txt",
+}
 # SHA-256 của dữ liệu gốc sau khi chuẩn hóa CRLF thành LF.
 DATASET_SHA256 = {
     "wordlist.txt": "aa427254373903217e289ad288d37031b5f57f5ba26fcc32d52d41e3760601ae",
@@ -144,13 +152,16 @@ class HashArtifactTests(unittest.TestCase):
 
         run_script("generate_dataset.py")
         run_script("generate_hashes.py")
+        generated_files = {path.name for path in (cls.generated_data / "hashes").glob("*.txt")}
+        if generated_files != set(HASH_FILES.values()):
+            raise AssertionError(f"Unexpected generated hash files: {generated_files}")
         cls.first_hashes = {
-            algorithm: read_lf_lines(cls.generated_data / "hashes" / f"{algorithm}.txt")
+            algorithm: read_lf_lines(cls.generated_data / "hashes" / HASH_FILES[algorithm])
             for algorithm in ALGORITHMS
         }
         run_script("generate_hashes.py")
         cls.second_hashes = {
-            algorithm: read_lf_lines(cls.generated_data / "hashes" / f"{algorithm}.txt")
+            algorithm: read_lf_lines(cls.generated_data / "hashes" / HASH_FILES[algorithm])
             for algorithm in ALGORITHMS
         }
 
@@ -180,7 +191,7 @@ class HashArtifactTests(unittest.TestCase):
                         self.assertEqual(parameters.type, Type.ID)
                         self.assertEqual(parameters.time_cost, 3)
                         self.assertEqual(parameters.memory_cost, 65536)
-                        self.assertEqual(parameters.parallelism, 1)
+                        self.assertEqual(parameters.parallelism, 4)
                         self.assertEqual(parameters.hash_len, 32)
                         self.assertEqual(parameters.salt_len, 16)
                         self.assertTrue(hasher.verify(encoded, password))
@@ -223,10 +234,10 @@ class HashArtifactTests(unittest.TestCase):
     def test_shipped_hashes_verify_in_target_order(self):
         targets = read_lf_lines(DATA_DIR / "targets.txt")
         existing_files = {path.name for path in (DATA_DIR / "hashes").glob("*.txt")}
-        expected_files = {f"{algorithm}.txt" for algorithm in ALGORITHMS}
+        expected_files = set(HASH_FILES.values())
         self.assertEqual(existing_files, expected_files)
         hashes = {
-            algorithm: read_lf_lines(DATA_DIR / "hashes" / f"{algorithm}.txt")
+            algorithm: read_lf_lines(DATA_DIR / "hashes" / HASH_FILES[algorithm])
             for algorithm in ALGORITHMS
         }
         self.assert_hashes_match(targets, hashes)

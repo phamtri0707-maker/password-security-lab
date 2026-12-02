@@ -4,11 +4,12 @@ Các mốc dưới đây dựa trên commit thực tế trong lịch sử dẫn 
 
 Lịch sử ở các nhánh khác chưa được merge vào nhánh này không được ghi nhận như tính năng đã triển khai ở đây.
 
-Nhánh làm việc hiện tại là `develop-v2`. Các mô tả Rules/Mask trong những commit cũ bên dưới chỉ ghi lại lịch sử; chúng đã được loại khỏi phạm vi hiện tại.
+Nhánh chính thức hiện tại là `develop`. Các mô tả Rules/Mask trong những commit cũ bên dưới chỉ ghi lại lịch sử; chúng đã được loại khỏi phạm vi hiện tại.
 
 ## Chưa phát hành
 
-- Thu gọn thực nghiệm V2: giữ ba mục tiêu và wordlist 1.000 ứng viên, mở rộng lên năm thuật toán và 15 hash; giữ nguyên chín hash cũ.
+- Đồng bộ cấu hình thực nghiệm Argon2id `m=65536 KiB`, `t=3`, `p=4` và tên file `argon2id-p4.txt`; giữ nguyên các hash và ảnh hiện có.
+- Ở đợt thu gọn thực nghiệm V2 ban đầu, giữ ba mục tiêu và wordlist 1.000 ứng viên, mở rộng lên năm thuật toán và 15 hash; khi đó giữ nguyên chín hash cũ.
 - Đơn giản hóa hai script sinh dữ liệu và hash; bổ sung kiểm thử PBKDF2, scrypt, salt và xử lý khác biệt kết thúc dòng.
 - Xóa các script, kết quả và hướng dẫn đo hiệu năng cũ; giữ nguyên `src/argon2_config.json` và mã nguồn ứng dụng.
 
@@ -29,7 +30,7 @@ Nhánh làm việc hiện tại là `develop-v2`. Các mô tả Rules/Mask trong
 
 ## 2026-11-06
 
-- `269425c` — `docs: add hashcat craking evidence`: bổ sung các ảnh Hashcat Wordlist cho MD5, bcrypt và Argon2id. Một số tên/nội dung ảnh được cập nhật tiếp ở `0c30cc7`; dùng đường dẫn hiện tại trong [lab/setup.md](lab/setup.md#6-evidence-và-kết-luận-thực-tế).
+- `269425c` — `docs: add hashcat craking evidence`: bổ sung các ảnh Hashcat Wordlist cho MD5, bcrypt và Argon2id. Một số tên/nội dung ảnh được cập nhật sau đó; xem phạm vi hiện tại trong [lab/setup.md](lab/setup.md).
 
 ## 2026-11-04
 

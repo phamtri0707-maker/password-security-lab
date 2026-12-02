@@ -12,7 +12,7 @@ Bài tập lớn Cơ sở An toàn thông tin, nhóm 7 — **Ứng dụng xác t
 | `scripts/generate_dataset.py`, `scripts/generate_hashes.py` | Sinh dữ liệu tổng hợp và 15 hash thực nghiệm. |
 | `data/` | `wordlist.txt`, `targets.txt`, `targets_metadata.csv` và `hashes/`. |
 | `lab/setup.md` | Hướng dẫn dataset, định dạng và tham số hash thực nghiệm. |
-| `lab/evidence/` | 5 ảnh Wordlist Attack cũ cho ba thuật toán ban đầu. |
+| `lab/evidence/` | Các ảnh minh chứng thực nghiệm hiện có của nhóm. |
 | `docs/blue-team-v2-guide.md`, `docs/https-local.md`, `tests/` | Học mã nguồn V2, chạy TLS và kiểm thử. |
 
 ## Cài đặt Python
@@ -103,11 +103,11 @@ Bộ dữ liệu gồm 1.000 ứng viên khác nhau và ba mật khẩu mục ti
 | --- | --- | --- |
 | MD5 | Không salt; chỉ để minh họa | 0 |
 | bcrypt | Cost 10, salt 16 byte | 3200 |
-| Argon2id | 64 MiB, t=3, p=1, salt 16 byte | 34000, từ Hashcat 7.0 |
+| Argon2id | 64 MiB, t=3, p=4, salt 16 byte | 34000, từ Hashcat 7.0 |
 | PBKDF2-HMAC-SHA256 | 600.000 vòng, salt 16 byte | 10900 |
 | scrypt | N=131072, r=8, p=1, salt 16 byte | 8900 |
 
-PBKDF2 và scrypt theo [khuyến nghị OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Định dạng và căn cứ tham số có tại [hướng dẫn thực nghiệm](lab/setup.md). Định dạng được đối chiếu với tài liệu và mã nguồn Hashcat; chưa chạy Hashcat với hai file hash mới. Ứng dụng dùng Argon2id có cấu hình riêng p=4 và pepper; thực nghiệm không dùng pepper.
+File Argon2id của bộ dữ liệu là `data/hashes/argon2id-p4.txt`. PBKDF2 và scrypt theo [khuyến nghị OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Định dạng và căn cứ tham số có tại [hướng dẫn thực nghiệm](lab/setup.md). Ứng dụng và thực nghiệm cùng dùng cấu hình Argon2id 64 MiB, t=3, p=4; ứng dụng có pepper còn thực nghiệm không dùng pepper.
 
 Dữ liệu đã có sẵn. Khi **chủ động ghi đè**, có thể sinh lại:
 
@@ -118,7 +118,7 @@ Dữ liệu đã có sẵn. Khi **chủ động ghi đè**, có thể sinh lại
 
 Nếu chỉ muốn tạo lại hash từ ba mục tiêu hiện có, chỉ chạy lệnh thứ hai. Script hash ghi đè cả năm file; salt ngẫu nhiên làm hash có salt thay đổi. Giữ bộ hash cũ nếu cần đối chiếu ảnh thực nghiệm cũ.
 
-Năm ảnh tại `lab/evidence/` là kết quả Wordlist cũ cho MD5, bcrypt và Argon2id, không phải kết quả của hai thuật toán mới. Không suy ra thuật toán mạnh nhất chỉ từ số mật khẩu tìm được trong một thử nghiệm nhỏ; kết quả còn phụ thuộc dữ liệu và cấu hình. Argon2id được chọn cho ứng dụng vì là thuật toán lưu mật khẩu có thể điều chỉnh chi phí tính toán và bộ nhớ.
+Các ảnh tại `lab/evidence/` là minh chứng thực nghiệm hiện có của nhóm. Cần đối chiếu từng ảnh với đúng bộ hash và phiên chạy tương ứng trước khi sử dụng. Không suy ra thuật toán mạnh nhất chỉ từ số mật khẩu tìm được trong một thử nghiệm nhỏ; kết quả còn phụ thuộc dữ liệu và cấu hình. Argon2id được chọn cho ứng dụng vì là thuật toán lưu mật khẩu có thể điều chỉnh chi phí tính toán và bộ nhớ.
 
 ## Kiểm thử
 

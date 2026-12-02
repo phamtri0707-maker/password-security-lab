@@ -27,7 +27,7 @@ Dữ liệu đã có sẵn. **Chỉ chạy khi muốn ghi đè các file dataset
 
 Nếu chỉ cần tạo hash mới từ `targets.txt`, chạy riêng lệnh thứ hai. Script hash ghi đè cả năm file; salt ngẫu nhiên làm hash có salt thay đổi. Lưu lại bộ cũ trước khi sinh lại nếu cần đối chiếu các ảnh thực nghiệm cũ. Dataset có thể tái lập về nội dung và thứ tự, nhưng ký tự kết thúc dòng có thể khác giữa Windows và hệ khác.
 
-Mỗi file `data/hashes/{md5,bcrypt,argon2id,pbkdf2,scrypt}.txt` chứa ba dòng; dòng thứ nhất, thứ hai, thứ ba tương ứng với cùng dòng trong `targets.txt`. Tổng cộng có 15 hash. Không có header hoặc mật khẩu gốc trong file hash.
+Năm file trong `data/hashes/` là `md5.txt`, `bcrypt.txt`, `argon2id-p4.txt`, `pbkdf2.txt` và `scrypt.txt`. Mỗi file chứa ba dòng; dòng thứ nhất, thứ hai, thứ ba tương ứng với cùng dòng trong `targets.txt`. Tổng cộng có 15 hash. Không có header hoặc mật khẩu gốc trong file hash.
 
 ## Đọc hai script theo thứ tự
 
@@ -53,19 +53,19 @@ Salt là dữ liệu ngẫu nhiên công khai gắn với mỗi hash; nó không
 | --- | --- | --- | --- |
 | MD5 | digest 16 byte, không salt | 32 ký tự hex | mode `0` |
 | bcrypt | cost 10, salt 16 byte | `$2b$10$...` | mode `3200` |
-| Argon2id | version 19, 64 MiB, t=3, p=1; salt 16 byte | `$argon2id$v=19$m=65536,t=3,p=1$...` | mode `34000`, Hashcat từ 7.0 |
+| Argon2id | version 19, 64 MiB, t=3, p=4; salt 16 byte | `$argon2id$v=19$m=65536,t=3,p=4$...` | mode `34000`, Hashcat từ 7.0 |
 | PBKDF2-HMAC-SHA256 | 600.000 vòng, salt 16 byte, đầu ra 32 byte | `sha256:600000:<salt-base64>:<hash-base64>` | mode `10900` |
 | scrypt | N=131072 (2^17), r=8, p=1; salt 16 byte, đầu ra 32 byte | `SCRYPT:131072:8:1:<salt-base64>:<hash-base64>` | mode `8900` |
 
-PBKDF2 và scrypt chọn theo [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). scrypt cần khoảng 128 MiB RAM mỗi phép; `maxmem` trong script là giới hạn 256 MiB để OpenSSL cho phép cấp phát, không phải cost của hash. Argon2id thực nghiệm giữ cấu hình cũ và khác ứng dụng ở `p`: ứng dụng dùng `p=4`, cấu hình trong `src/argon2_config.json` không bị thay đổi.
+PBKDF2 và scrypt chọn theo [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). scrypt cần khoảng 128 MiB RAM mỗi phép; `maxmem` trong script là giới hạn 256 MiB để OpenSSL cho phép cấp phát, không phải cost của hash. Argon2id thực nghiệm và ứng dụng cùng dùng `m=65536 KiB`, `t=3`, `p=4`; ứng dụng dùng thêm pepper, còn thực nghiệm không dùng pepper. Cấu hình ứng dụng nằm trong `src/argon2_config.json` và không bị thay đổi.
 
-Định dạng/mode được đối chiếu với [ví dụ Hashcat chính thức](https://hashcat.net/wiki/doku.php?id=example_hashes), cùng mã giải định dạng của Hashcat 7.1.2 cho [PBKDF2](https://github.com/hashcat/hashcat/blob/v7.1.2/src/modules/module_10900.c) và [scrypt](https://github.com/hashcat/hashcat/blob/v7.1.2/src/modules/module_08900.c); [ghi chú phát hành 7.0](https://github.com/hashcat/hashcat/blob/master/docs/releases_notes_v7.0.0.md) xác nhận hỗ trợ Argon2. Đây là kiểm tra theo tài liệu/mã nguồn, **chưa chạy Hashcat với các file mới**. Khi nhóm thực hiện sau, cần dùng phiên bản và thiết bị có đủ hỗ trợ/tài nguyên; tham số scrypt cao có thể yêu cầu nhiều bộ nhớ GPU.
+Định dạng/mode được đối chiếu với [ví dụ Hashcat chính thức](https://hashcat.net/wiki/doku.php?id=example_hashes), cùng mã giải định dạng của Hashcat 7.1.2 cho [PBKDF2](https://github.com/hashcat/hashcat/blob/v7.1.2/src/modules/module_10900.c) và [scrypt](https://github.com/hashcat/hashcat/blob/v7.1.2/src/modules/module_08900.c); [ghi chú phát hành 7.0](https://github.com/hashcat/hashcat/blob/master/docs/releases_notes_v7.0.0.md) xác nhận hỗ trợ Argon2. Khi chạy thực nghiệm, cần dùng phiên bản và thiết bị có đủ hỗ trợ/tài nguyên; tham số scrypt cao có thể yêu cầu nhiều bộ nhớ GPU.
 
 Theo mã nguồn mode 10900 của Hashcat 7.1.2, bộ đọc dùng 16 byte đầu của digest PBKDF2 để đối chiếu; file của lab vẫn lưu đủ 32 byte. Kiểm thử Python của dự án xác minh cả 32 byte. Nếu dùng kết quả Hashcat sau này, có thể dùng phép kiểm tra đầy đủ trong test để đối chiếu lại.
 
 ## Ý nghĩa thực nghiệm
 
-Wordlist Attack thử lần lượt các ứng viên trong wordlist trên hash tổng hợp. Năm ảnh hiện có tại `lab/evidence/` ghi lại phiên cũ của MD5, bcrypt và Argon2id; chúng không phải kết quả cho PBKDF2 hoặc scrypt. Kết quả tìm được hay không phụ thuộc việc mật khẩu có trong wordlist, cấu hình, công cụ và điều kiện chạy. Không thể kết luận thuật toán mạnh nhất chỉ từ số mật khẩu tìm thấy trong ba mục tiêu.
+Wordlist Attack thử lần lượt các ứng viên trong wordlist trên hash tổng hợp. Các ảnh tại `lab/evidence/` là minh chứng thực nghiệm hiện có của nhóm; cần đối chiếu từng ảnh với bộ hash và phiên chạy tương ứng trước khi sử dụng. Kết quả tìm được hay không phụ thuộc việc mật khẩu có trong wordlist, cấu hình, công cụ và điều kiện chạy. Không thể kết luận thuật toán mạnh nhất chỉ từ số mật khẩu tìm thấy trong ba mục tiêu.
 
 Ứng dụng chọn Argon2id vì được thiết kế cho lưu mật khẩu và có chi phí bộ nhớ/tính toán điều chỉnh được; kết hợp salt và pepper, nó hỗ trợ bảo vệ hash khi database bị lộ. HTTPS bảo vệ thông tin trên đường truyền, có vai trò khác. Xem [hướng dẫn Blue Team](../docs/blue-team-v2-guide.md) để học luồng ứng dụng.
 
