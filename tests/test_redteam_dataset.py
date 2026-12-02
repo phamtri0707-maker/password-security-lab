@@ -222,14 +222,56 @@ class HashArtifactTests(unittest.TestCase):
 
     def test_shipped_hashes_verify_in_target_order(self):
         targets = read_lf_lines(DATA_DIR / "targets.txt")
+        self.assertEqual(len(targets), 3)
         existing_files = {path.name for path in (DATA_DIR / "hashes").glob("*.txt")}
         expected_files = {f"{algorithm}.txt" for algorithm in ALGORITHMS}
+        # Các file bổ sung dùng cùng ba mục tiêu, với cost hoặc p khác.
+        bcrypt_files = {"bcrypt-cost11.txt": 11, "bcrypt-cost12.txt": 12}
+        argon2_files = {"argon2id-p2.txt": 2, "argon2id-p4.txt": 4}
+        expected_files.update(bcrypt_files)
+        expected_files.update(argon2_files)
         self.assertEqual(existing_files, expected_files)
         hashes = {
             algorithm: read_lf_lines(DATA_DIR / "hashes" / f"{algorithm}.txt")
             for algorithm in ALGORITHMS
         }
         self.assert_hashes_match(targets, hashes)
+
+        for filename, cost in bcrypt_files.items():
+            values = read_lf_lines(DATA_DIR / "hashes" / filename)
+            self.assertEqual(len(values), 3, filename)
+            salts = set()
+            for password, encoded in zip(targets, values):
+                with self.subTest(file=filename, target_line=targets.index(password) + 1):
+                    self.assertRegex(encoded, rf"^\$2[aby]\${cost}\$[./A-Za-z0-9]{{53}}$")
+                    self.assertTrue(bcrypt.checkpw(password.encode("utf-8"), encoded.encode("ascii")))
+                    self.assertFalse(bcrypt.checkpw(
+                        (password + "!").encode("utf-8"), encoded.encode("ascii")
+                    ))
+                    salts.add(encoded[:29])
+            self.assertEqual(len(salts), 3, filename)
+
+        hasher = PasswordHasher()
+        for filename, parallelism in argon2_files.items():
+            values = read_lf_lines(DATA_DIR / "hashes" / filename)
+            self.assertEqual(len(values), 3, filename)
+            salts = set()
+            for password, encoded in zip(targets, values):
+                with self.subTest(file=filename, target_line=targets.index(password) + 1):
+                    self.assertTrue(encoded.startswith("$argon2id$v=19$"))
+                    parameters = extract_parameters(encoded)
+                    self.assertEqual(parameters.type, Type.ID)
+                    self.assertEqual(parameters.version, 19)
+                    self.assertEqual(parameters.time_cost, 3)
+                    self.assertEqual(parameters.memory_cost, 65536)
+                    self.assertEqual(parameters.parallelism, parallelism)
+                    self.assertEqual(parameters.hash_len, 32)
+                    self.assertEqual(parameters.salt_len, 16)
+                    self.assertTrue(hasher.verify(encoded, password))
+                    with self.assertRaises(VerifyMismatchError):
+                        hasher.verify(encoded, password + "!")
+                    salts.add(encoded.split("$")[4])
+            self.assertEqual(len(salts), 3, filename)
 
     def test_scripts_work_outside_repository_and_produce_valid_hashes(self):
         for name in DATASET_FILES:
